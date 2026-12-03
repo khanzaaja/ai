@@ -1,66 +1,69 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
+import { env } from "cloudflare:workers";
 import { z } from "zod";
 
 function createServer() {
-	const server = new McpServer({
-		name: "Authless Calculator",
-		version: "1.0.0",
-	});
+  const server = new McpServer({
+    name: "Free AI Model",
+    version: "1.0.0",
+  });
 
-	server.registerTool(
-		"add",
-		{ inputSchema: z.object({ a: z.number(), b: z.number() }) },
-		async ({ a, b }) => ({
-			content: [{ type: "text", text: String(a + b) }],
-		}),
-	);
+  server.registerTool(
+    "ask_free_model",
+    {
+      description: "Ask the Cloudflare GLM-4.7-Flash AI model a question.",
+      inputSchema: z.object({
+        question: z.string().min(1).max(4000),
+      }),
+    },
+    async ({ question }) => {
+      try {
+        const result = await env.AI.run(
+          "@cf/zai-org/glm-4.7-flash",
+          {
+            messages: [
+              {
+                role: "system",
+                content: "You are a helpful assistant. Reply in Indonesian when the user writes in Indonesian.",
+              },
+              {
+                role: "user",
+                content: question,
+              },
+            ],
+          },
+        );
 
-	server.registerTool(
-		"calculate",
-		{
-			inputSchema: z.object({
-				operation: z.enum(["add", "subtract", "multiply", "divide"]),
-				a: z.number(),
-				b: z.number(),
-			}),
-		},
-		async ({ operation, a, b }) => {
-			let result: number;
-			switch (operation) {
-				case "add":
-					result = a + b;
-					break;
-				case "subtract":
-					result = a - b;
-					break;
-				case "multiply":
-					result = a * b;
-					break;
-				case "divide":
-					if (b === 0)
-						return {
-							content: [
-								{
-									type: "text",
-									text: "Error: Cannot divide by zero",
-								},
-							],
-						};
-					result = a / b;
-					break;
-			}
-			return { content: [{ type: "text", text: String(result) }] };
-		},
-	);
+        return {
+          content: [
+            {
+              type: "text",
+              text: result.response ?? JSON.stringify(result),
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `Workers AI error: ${String(error)}`,
+            },
+          ],
+        };
+      }
+    },
+  );
 
-	return server;
+  return server;
 }
 
 const handler = createMcpHandler(createServer);
 
 export default {
-	fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		return handler(request, env, ctx);
-	},
+  fetch(request: Request, workerEnv: Env, ctx: ExecutionContext) {
+    return handler(request, workerEnv, ctx);
+  },
 } satisfies ExportedHandler<Env>;
